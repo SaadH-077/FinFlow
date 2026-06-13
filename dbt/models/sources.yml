@@ -1,0 +1,26 @@
+version: 2
+
+sources:
+  - name: bronze
+    description: Raw landed data, written by the streaming consumer and Airflow batch loader.
+    schema: bronze
+    tables:
+      - name: trades
+        description: Real-time crypto trades from the Binance WebSocket stream.
+        loaded_at_field: ingested_at
+        freshness:
+          warn_after: {count: 10, period: minute}
+          error_after: {count: 1, period: hour}
+        columns:
+          - name: trade_id
+            tests: [not_null]
+          - name: symbol
+            tests: [not_null]
+      - name: equity_prices
+        description: Daily equity OHLCV from yfinance via the Airflow batch DAG.
+        loaded_at_field: ingested_at
+        columns:
+          - name: symbol
+            tests: [not_null]
+          - name: trade_date
+            tests: [not_null]

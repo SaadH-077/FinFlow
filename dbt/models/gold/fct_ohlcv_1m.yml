@@ -1,0 +1,16 @@
+version: 2
+
+models:
+  - name: fct_ohlcv_1m
+    description: 1-minute OHLCV candles per crypto symbol, aggregated from raw trades.
+    columns:
+      - name: symbol
+        tests: [not_null]
+      - name: minute
+        tests: [not_null]
+      - name: open
+        tests: [not_null]
+      - name: close
+        tests: [not_null]
+      - name: trade_count
+        tests: [not_null]

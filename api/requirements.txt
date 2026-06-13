@@ -1,0 +1,6 @@
+# FinFlow API service dependencies
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+pydantic>=2.7,<3
+# psycopg2-binary is pulled from the root requirements.txt for Postgres mode;
+# the API falls back to the bundled SQLite demo DB if it's absent.

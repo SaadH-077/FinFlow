@@ -1,0 +1,17 @@
+version: 2
+
+models:
+  - name: fct_anomalies
+    description: >
+      Minutes where 1m return or volume deviates more than 3 sigma from the
+      trailing 60-minute window. Powers the dashboard anomaly feed and the
+      optional Groq LLM explanations.
+    columns:
+      - name: symbol
+        tests: [not_null]
+      - name: minute
+        tests: [not_null]
+      - name: anomaly_type
+        tests:
+          - accepted_values:
+              values: ['price', 'volume', 'price+volume']

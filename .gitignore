@@ -1,0 +1,54 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# dbt
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+
+# Airflow runtime
+airflow/logs/
+airflow/airflow.db
+airflow/webserver_config.py
+
+# Great Expectations runtime artifacts
+quality/uncommitted/
+
+# Data
+data/
+*.duckdb
+*.parquet
+*.csv
+
+# Terraform
+terraform/.terraform/
+terraform/*.tfstate*
+terraform/*.tfvars
+
+# Frontend (web/)
+web/node_modules/
+web/dist/
+web/.vite/
+web/*.local
+npm-debug.log*
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

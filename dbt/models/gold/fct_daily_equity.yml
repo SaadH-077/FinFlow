@@ -1,0 +1,12 @@
+version: 2
+
+models:
+  - name: fct_daily_equity
+    description: Daily equity mart with returns, 20/50-day SMAs and 20-day volatility.
+    columns:
+      - name: symbol
+        tests: [not_null]
+      - name: trade_date
+        tests: [not_null]
+      - name: close
+        tests: [not_null]

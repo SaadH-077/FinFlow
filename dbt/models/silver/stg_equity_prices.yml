@@ -1,0 +1,16 @@
+version: 2
+
+models:
+  - name: stg_equity_prices
+    description: Cleaned, typed daily equity OHLCV bars.
+    columns:
+      - name: symbol
+        tests: [not_null]
+      - name: trade_date
+        tests: [not_null]
+      - name: close
+        tests: [not_null]
+      - name: data_source
+        tests:
+          - accepted_values:
+              values: ['yfinance']

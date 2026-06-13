@@ -1,0 +1,207 @@
+name: finflow
+
+x-postgres-env: &postgres-env
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:-finflow}
+  POSTGRES_USER: ${POSTGRES_USER:-finflow}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-finflow_local_dev}
+
+x-kafka-env: &kafka-env
+  KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+  TRADES_TOPIC: ${TRADES_TOPIC:-market.trades.raw}
+  DLQ_TOPIC: ${DLQ_TOPIC:-market.trades.dlq}
+
+services:
+  # ──────────────────────────── Streaming bus ────────────────────────────
+  redpanda:
+    image: redpandadata/redpanda:v24.2.7
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+    ports:
+      - "19092:19092"   # Kafka API (from host)
+      - "9644:9644"     # Admin / metrics
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health --exit-when-healthy || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+
+  redpanda-console:
+    image: redpandadata/console:v2.7.2
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports:
+      - "8085:8080"
+    depends_on:
+      redpanda:
+        condition: service_healthy
+
+  # ───────────────────────────── Warehouse ──────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-finflow}
+      POSTGRES_USER: ${POSTGRES_USER:-finflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-finflow_local_dev}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-finflow} -d ${POSTGRES_DB:-finflow}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ──────────────────────────── Ingestion ───────────────────────────────
+  producer:
+    build:
+      context: .
+      dockerfile: docker/ingestion/Dockerfile
+    command: ["python", "-m", "ingestion.streaming.producer"]
+    environment:
+      <<: *kafka-env
+      BINANCE_SYMBOLS: ${BINANCE_SYMBOLS:-btcusdt,ethusdt,solusdt}
+      BINANCE_WS_URL: ${BINANCE_WS_URL:-wss://stream.binance.com:9443}
+      METRICS_PORT: "8000"
+    ports:
+      - "8000:8000"   # Prometheus metrics
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    restart: unless-stopped
+
+  consumer:
+    build:
+      context: .
+      dockerfile: docker/ingestion/Dockerfile
+    command: ["python", "-m", "ingestion.streaming.consumer"]
+    environment:
+      <<: [*kafka-env, *postgres-env]
+      METRICS_PORT: "8001"
+    ports:
+      - "8001:8001"   # Prometheus metrics
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ─────────────────────────── Orchestration ────────────────────────────
+  airflow:
+    build:
+      context: .
+      dockerfile: docker/airflow/Dockerfile
+    command: standalone
+    environment:
+      <<: [*postgres-env, *kafka-env]
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+      _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME:-admin}
+      _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:-admin}
+      PYTHONPATH: /opt/finflow
+      EQUITY_TICKERS: ${EQUITY_TICKERS:-SAP.DE,SIE.DE,DTE.DE,ALV.DE,AAPL,MSFT}
+      DBT_PROFILES_DIR: /opt/finflow/dbt
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./ingestion:/opt/finflow/ingestion:ro
+      - ./quality:/opt/finflow/quality:ro
+      - ./governance:/opt/finflow/governance:ro
+      - ./dbt:/opt/finflow/dbt
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ──────────────────────── Batch processing (Spark) ─────────────────────
+  spark:
+    image: bitnami/spark:3.5
+    command: ["sleep", "infinity"]   # jobs submitted via `docker compose exec`
+    environment:
+      <<: *postgres-env
+    volumes:
+      - ./spark/jobs:/opt/spark-jobs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # ──────────────── Full-stack 3D experience (API + web) ─────────────────
+  app:
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    environment:
+      <<: *postgres-env
+      # Inside the network Postgres listens on 5432; "auto" falls back to the
+      # bundled demo DB if the warehouse is somehow unreachable.
+      FINFLOW_DATA_SOURCE: ${FINFLOW_DATA_SOURCE:-auto}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+    ports:
+      - "8090:8000"   # http://localhost:8090 → the 3D platform
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ───────────────────────────── Dashboard ──────────────────────────────
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/dashboard/Dockerfile
+    environment:
+      <<: *postgres-env
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+    ports:
+      - "8501:8501"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ──────────────────────────── Observability ────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GF_SECURITY_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  redpanda-data:
+  postgres-data:
+  prometheus-data:
+  grafana-data:
